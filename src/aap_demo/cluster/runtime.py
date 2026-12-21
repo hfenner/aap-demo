@@ -51,9 +51,7 @@ def _vm_kubeconfig(ctx: AppContext):
             "CRC SSH key not found", hint=infra_crc.health_failure_hint(ctx.env, platform.system())
         )
     try:
-        result = node.run(
-            ctx.runner, "cat", kubeconfig.REMOTE_KUBECONFIG_PATH, sudo=True, timeout=15
-        )
+        result = node.run(ctx.runner, "cat", node.kubeconfig_path, sudo=True, timeout=15)
         if not result.ok or not result.stdout.strip():
             raise AapDemoError("Could not obtain the CRC VM kubeconfig")
         rendered = kubeconfig.render(result.stdout)

@@ -44,7 +44,32 @@ def detect_ssh_key(machines_dir: Path) -> Optional[Path]:
     return None
 
 
-def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
+def _identity_and_host_key_options(key: Optional[Path], verify_host_key: bool) -> List[str]:
+    """``-i`` for an explicit key, and how the host key is checked.
+
+    The CRC VM is on 127.0.0.1 and gets new host keys whenever it is recreated,
+    so its host key is not checked. A host aap-demo does not own is checked
+    against ``known_hosts`` like any other ssh session, recording it the first
+    time (ADR-058). Without a key, ssh's own configuration and agent decide.
+    """
+    options: List[str] = []
+    if key is not None:
+        options += ["-i", str(key), "-o", "IdentitiesOnly=yes"]
+    if verify_host_key:
+        options += ["-o", "StrictHostKeyChecking=accept-new"]
+    else:
+        options += [
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            f"UserKnownHostsFile={os.devnull}",
+        ]
+    return options
+
+
+def ssh_options(
+    key: Optional[Path], *, connect_timeout: int = 10, verify_host_key: bool = False
+) -> List[str]:
     """Ports ``CRC_SSH_OPTS`` (includes/infra-crc.sh:32) — *non-interactive* only.
 
     ``BatchMode=yes`` and ``LogLevel=ERROR`` belong to the scripted paths that
@@ -52,14 +77,7 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
     for an interactive ``aap-demo ssh`` session.
     """
     return [
-        "-i",
-        str(key),
-        "-o",
-        "IdentitiesOnly=yes",
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        f"UserKnownHostsFile={os.devnull}",
+        *_identity_and_host_key_options(key, verify_host_key),
         "-o",
         "LogLevel=ERROR",
         "-o",
@@ -69,7 +87,7 @@ def ssh_options(key: Path, *, connect_timeout: int = 10) -> List[str]:
     ]
 
 
-def interactive_ssh_options(key: Path) -> List[str]:
+def interactive_ssh_options(key: Optional[Path], *, verify_host_key: bool = False) -> List[str]:
     """Use the same connection options as bash's ``cmd_ssh`` on each host.
 
     Deliberately *not* ``CRC_SSH_OPTS``: ``BatchMode=yes`` would disable
@@ -77,29 +95,25 @@ def interactive_ssh_options(key: Path) -> List[str]:
     used at all, and ``LogLevel=ERROR`` would hide exactly the connection
     diagnostics someone debugging a broken VM opened this shell to see.
     """
-    return [
-        "-i",
-        str(key),
-        "-o",
-        "StrictHostKeyChecking=no",
-        "-o",
-        f"UserKnownHostsFile={os.devnull}",
-    ]
+    # No IdentitiesOnly: the interactive session has always offered agent keys too.
+    identity = ["-i", str(key)] if key is not None else []
+    return identity + _identity_and_host_key_options(None, verify_host_key)
 
 
 def remote_argv(
-    key: Path,
+    key: Optional[Path],
     *remote_cmd: str,
     sudo: bool = True,
     connect_timeout: int = 10,
     destination: str = CRC_SSH_USER,
     port: int = CRC_SSH_PORT,
+    verify_host_key: bool = False,
 ) -> List[str]:
     argv = [
         "ssh",
         "-p",
         str(port),
-        *ssh_options(key, connect_timeout=connect_timeout),
+        *ssh_options(key, connect_timeout=connect_timeout, verify_host_key=verify_host_key),
         destination,
     ]
     remote: List[str] = ["sudo", *remote_cmd] if sudo else list(remote_cmd)
@@ -117,13 +131,14 @@ def remote_argv(
 
 def exec_remote(
     runner: Any,
-    key: Path,
+    key: Optional[Path],
     *remote_cmd: str,
     sudo: bool = True,
     timeout: Optional[float] = None,
     connect_timeout: int = 10,
     destination: str = CRC_SSH_USER,
     port: int = CRC_SSH_PORT,
+    verify_host_key: bool = False,
 ) -> Any:
     """Ports ``_infra_crc_exec_cmd``/``_crc_exec`` (includes/infra-crc.sh:49,75)."""
     return runner.run(
@@ -134,13 +149,14 @@ def exec_remote(
             connect_timeout=connect_timeout,
             destination=destination,
             port=port,
+            verify_host_key=verify_host_key,
         ),
         timeout=timeout,
     )
 
 
 def interactive_shell(
-    key: Path,
+    key: Optional[Path],
     *,
     exec_func: Callable[..., Any] = os.execvp,
     run_func: Callable[..., Any] = subprocess.run,
@@ -148,6 +164,7 @@ def interactive_shell(
     is_windows: Optional[bool] = None,
     destination: str = CRC_SSH_USER,
     port: int = CRC_SSH_PORT,
+    verify_host_key: bool = False,
 ) -> None:
     """Ports ``cmd_ssh``: ``exec ssh -p 2222 ...``.
 
@@ -165,7 +182,13 @@ def interactive_shell(
     ``exec_func``/``run_func``/``exit_func`` are injectable so this is
     unit-testable without actually replacing or exiting the test process.
     """
-    argv = ["ssh", "-p", str(port), *interactive_ssh_options(key), destination]
+    argv = [
+        "ssh",
+        "-p",
+        str(port),
+        *interactive_ssh_options(key, verify_host_key=verify_host_key),
+        destination,
+    ]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:
         completed = run_func(argv)  # noqa: S603 - argv list, inherited stdio for the interactive session

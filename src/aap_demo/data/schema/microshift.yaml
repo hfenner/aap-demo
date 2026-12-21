@@ -1,0 +1,71 @@
+# An existing MicroShift host (core.infra: microshift). See ADR-058.
+$schema: "https://json-schema.org/draft/2020-12/schema"
+$id: "aap-demo/microshift"
+type: object
+additionalProperties: false
+title: MicroShift host
+properties:
+  host:
+    type: string
+    default: ""
+    title: Host
+    description: >
+      SSH host name or address of a machine that already runs MicroShift.
+      Required when core.infra is microshift.
+    x-cli: false
+    x-env: AAP_DEMO_MICROSHIFT_HOST
+    x-config: microshift.host
+    x-gui: {group: cluster, widget: text}
+    x-order: 10
+
+  user:
+    type: string
+    default: ""
+    title: SSH user
+    description: >
+      User to log in as. It needs passwordless sudo. Empty means the user
+      your ssh configuration picks.
+    x-cli: false
+    x-env: AAP_DEMO_MICROSHIFT_USER
+    x-config: microshift.user
+    x-gui: {group: cluster, widget: text}
+    x-order: 20
+
+  port:
+    type: integer
+    minimum: 1
+    maximum: 65535
+    default: 22
+    title: SSH port
+    description: SSH port on the host.
+    x-cli: false
+    x-env: AAP_DEMO_MICROSHIFT_PORT
+    x-config: microshift.port
+    x-gui: {group: cluster, widget: number, step: 1}
+    x-order: 30
+
+  ssh_key:
+    type: string
+    default: ""
+    title: SSH key
+    description: >
+      Private key file for the host. Empty uses your ssh configuration and
+      agent, which also covers Tailscale SSH.
+    x-cli: false
+    x-env: AAP_DEMO_MICROSHIFT_SSH_KEY
+    x-config: microshift.ssh_key
+    x-gui: {group: cluster, widget: text}
+    x-order: 40
+
+  api:
+    type: string
+    default: ""
+    title: API server
+    description: >
+      Kubernetes API URL of the host. Empty means https://<host>:6443. Its
+      host name must be one of MicroShift's apiServer.subjectAltNames.
+    x-cli: false
+    x-env: AAP_DEMO_MICROSHIFT_API
+    x-config: microshift.api
+    x-gui: {group: cluster, widget: text}
+    x-order: 50

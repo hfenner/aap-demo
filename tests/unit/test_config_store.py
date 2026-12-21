@@ -187,7 +187,17 @@ def test_save_uses_schema_key_order(tmp_path: Path) -> None:
     sections = [
         line.rstrip(":") for line in body if not line.startswith(" ") and line.endswith(":")
     ]
-    assert sections == ["core", "crc", "deploy", "trust", "addons", "playbooks", "gui", "secrets"]
+    assert sections == [
+        "core",
+        "crc",
+        "microshift",
+        "deploy",
+        "trust",
+        "addons",
+        "playbooks",
+        "gui",
+        "secrets",
+    ]
 
 
 def test_write_is_atomic_and_leaves_no_temp_file(tmp_path: Path) -> None:

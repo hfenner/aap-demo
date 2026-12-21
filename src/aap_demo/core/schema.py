@@ -21,6 +21,7 @@ SCHEMA_PACKAGE = "aap_demo.data.schema"
 SECTION_ORDER = (
     "core",
     "crc",
+    "microshift",
     "deploy",
     "trust",
     "addons",

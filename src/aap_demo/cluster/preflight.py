@@ -186,7 +186,7 @@ def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:
         result = node.run(
             ctx.runner,
             "cat",
-            kubeconfig_mod.REMOTE_KUBECONFIG_PATH,
+            node.kubeconfig_path,
             sudo=True,
             connect_timeout=REFRESH_CONNECT_TIMEOUT,
             timeout=10,

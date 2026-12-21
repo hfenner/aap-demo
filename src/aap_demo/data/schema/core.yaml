@@ -21,10 +21,12 @@ properties:
 
   infra:
     type: string
-    enum: [crc]
+    enum: [crc, microshift]
     default: crc
     title: Infrastructure
-    description: Infrastructure backend. Only OpenShift Local (crc) is supported today.
+    description: >
+      Infrastructure backend. crc is an OpenShift Local VM on this machine;
+      microshift is an existing MicroShift host named in the microshift section.
     x-cli: false
     x-env: INFRA
     x-config: core.infra

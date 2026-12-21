@@ -42,7 +42,7 @@ def extract_raw(runner: Any, node: Any) -> str:
     extraction already succeeded; ``sync()``'s caller already requires the
     cluster to be running, so that fallback chain is not reproduced here.
     """
-    result = node.run(runner, "cat", REMOTE_KUBECONFIG_PATH, sudo=True)
+    result = node.run(runner, "cat", node.kubeconfig_path, sudo=True)
     if not result.ok or not result.stdout.strip():
         raise AapDemoError(
             "Failed to extract kubeconfig",

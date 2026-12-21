@@ -448,15 +448,23 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
     ctx.console.step("aap-demo kubeconfig - Syncing local aap-demo kubeconfig...")
     ctx.console.out("")
 
-    if infra_crc.get_state(ctx.runner) != infra_crc.STATE_RUNNING:
-        raise ClusterUnreachableError("Cluster not running", hint="Run 'aap-demo create' first")
+    from aap_demo.infra import registry
+
+    backend = registry.backend(ctx)
+    if backend.state(ctx) != infra_crc.STATE_RUNNING:
+        hint = "Run 'aap-demo create' first" if backend.owns_cluster else "Run 'aap-demo start'"
+        raise ClusterUnreachableError("Cluster not running", hint=hint)
 
     node = node_mod.for_context(ctx)
     if node is None:
         raise ClusterUnreachableError("No CRC SSH key found. Is OpenShift Local running?")
 
-    preset = ctx.config.get("crc.preset", "microshift")
-    ctx.console.out(f"  Extracting kubeconfig from {infra_crc.get_name(preset)}...")
+    if backend.owns_cluster:
+        preset = ctx.config.get("crc.preset", "microshift")
+        source = infra_crc.get_name(preset)
+    else:
+        source = node.destination
+    ctx.console.out(f"  Extracting kubeconfig from {source}...")
     kubeconfig_mod.sync_local_context(ctx, node)
     home = Path(ctx.env.get("HOME") or Path.home())
     activated = ctx.kubeconfig

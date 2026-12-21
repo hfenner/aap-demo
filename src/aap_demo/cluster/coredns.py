@@ -169,12 +169,31 @@ def _resolv_matches(existing: str, rendered: str) -> bool:
     return norm(existing) == norm(rendered)
 
 
+def _host_owns_dns(ctx: AppContext, domain: Optional[str] = None) -> bool:
+    """True on an existing MicroShift host whose route domain is real DNS (ADR-058).
+
+    The nip.io rewrite and the resolv.conf edit fix the CRC VM's DNS. A host's
+    owner provides DNS for its base domain, so neither is applied there unless
+    the host itself uses a nip.io name.
+    """
+    from aap_demo.infra import registry
+
+    if registry.is_crc(ctx):
+        return False
+    return not (domain or _detect_route_domain(ctx)).endswith(".nip.io")
+
+
 def ensure_search_domain(ctx: AppContext) -> bool:
     """Drop the nip.io route zone from the VM search list pods inherit.
 
     Create, start, and deploy all call this, including on a VM that already
     got the zone from an earlier run. A missing SSH key is not a failure.
+    Only the CRC VM's resolv.conf is edited.
     """
+    from aap_demo.infra import registry
+
+    if not registry.is_crc(ctx):
+        return True
     node = node_mod.for_context(ctx)
     if node is None:
         return False
@@ -233,9 +252,9 @@ def _detect_route_domain(ctx: AppContext) -> str:
         "/etc/microshift/config.yaml",
         sudo=False,
     )
-    if not result.ok:
-        return DEFAULT_ROUTE_DOMAIN
-    for line in result.stdout.splitlines():
+    # grep exits 2 when either file is missing, even after matching in the
+    # other. A host that never had aap-demo's drop-in has only config.yaml.
+    for line in (result.stdout or "").splitlines():
         parts = line.split()
         if len(parts) >= 2:
             return f"apps.{parts[1]}"
@@ -289,6 +308,9 @@ def configure(
         return False
 
     domain = route_domain or _detect_route_domain(ctx)
+    if _host_owns_dns(ctx, domain):
+        ctx.console.checkpoint(f"Routes use {domain}; the host's DNS serves it")
+        return True
     ctx.console.step("Configuring CoreDNS")
     ensure_search_domain(ctx)
 
@@ -314,6 +336,8 @@ def configure(
 
 def verify(ctx: AppContext, *, sleep: Callable[[float], None] = time.sleep) -> bool:
     """Ports ``verify_coredns``. Never fails the deploy."""
+    if _host_owns_dns(ctx):
+        return True
     corefile = read_corefile(ctx)
     if not corefile:
         # No DNS ConfigMap at all — not a MicroShift-shaped cluster, or the API

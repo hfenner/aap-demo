@@ -622,6 +622,13 @@ def create(
     which: Callable[[str], Optional[str]] = _which,
 ) -> None:
     """Bound create's subprocesses so stalled setup cannot hide the final gate."""
+    from aap_demo.infra import registry
+
+    if not registry.is_crc(ctx):
+        from aap_demo.cluster import microshift_host
+
+        microshift_host.create(ctx, sleep=sleep)
+        return
 
     class CreateRunner:
         def __init__(self, inner: Any) -> None:
@@ -950,7 +957,17 @@ def destroy(
     sleep: Callable[[float], None] = time.sleep,
     which: Callable[[str], Optional[str]] = _which,
 ) -> None:
-    """Delete the CRC VM. ``--reset`` removes the aap-demo config file too."""
+    """Delete the CRC VM. ``--reset`` removes the aap-demo config file too.
+
+    On an existing MicroShift host only what aap-demo added is removed (ADR-058).
+    """
+    from aap_demo.infra import registry
+
+    if not registry.is_crc(ctx):
+        from aap_demo.cluster import microshift_host
+
+        microshift_host.destroy(ctx, reset=reset, sleep=sleep)
+        return
     if which("crc") is None:
         raise PrerequisiteError(
             "CRC (OpenShift Local) is required but not found",

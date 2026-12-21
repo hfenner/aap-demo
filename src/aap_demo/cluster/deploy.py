@@ -213,10 +213,18 @@ def run(
     """Deploy AAP. Raises ``AapDemoError`` where bash called ``exit 1``."""
     ns = ctx.namespace
     result = DeployResult()
+    from aap_demo.infra import registry
+
+    backend = registry.backend(ctx)
+    infra_step = (
+        "Infrastructure: OpenShift Local"
+        if backend.owns_cluster
+        else f"Infrastructure: {backend.label}"
+    )
 
     ctx.console.tasks(
         [
-            "Infrastructure: OpenShift Local",
+            infra_step,
             "Connecting to the cluster",
             "Trusting the ingress certificate",
             "Waiting for cluster networking",
@@ -229,9 +237,13 @@ def run(
             "Waiting for AAP",
         ]
     )
-    ctx.console.step("Infrastructure: OpenShift Local")
-    _report_vm_size(ctx)
-    ctx.console.checkpoint("Infrastructure: OpenShift Local")
+    ctx.console.step(infra_step)
+    if backend.owns_cluster:
+        _report_vm_size(ctx)
+    else:
+        node = backend.node(ctx)
+        ctx.console.note(f"Host: {node.destination if node else 'unknown'}")
+    ctx.console.checkpoint(infra_step)
     ctx.console.step("Connecting to the cluster")
 
     if not kubectl.cluster_reachable(ctx.runner):
@@ -497,7 +509,15 @@ def ensure_cluster_running(ctx: AppContext) -> str:
     state alone does not choose between them. A VM whose status cannot be read
     is an error, because creating over it would hide the real problem. Returns
     the state found before that work.
+
+    An existing MicroShift host is started when stopped, never created (ADR-058).
     """
+    from aap_demo.infra import registry
+
+    if not registry.is_crc(ctx):
+        from aap_demo.cluster import microshift_host
+
+        return microshift_host.ensure_running(ctx)
     state = infra_crc.get_state(ctx.runner)
     if state == infra_crc.STATE_RUNNING:
         return state

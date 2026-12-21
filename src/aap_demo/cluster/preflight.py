@@ -250,10 +250,34 @@ def _crc_kubeconfig_hosts(ctx: AppContext) -> List[str]:
     return [_server_host(line) for line in listed.stdout.splitlines() if line.strip()]
 
 
+def _backend_api_hosts(ctx: AppContext) -> frozenset:
+    """The configured backend's own API names, e.g. a MicroShift host's (ADR-058)."""
+    from aap_demo.infra import registry
+
+    return registry.backend(ctx).api_hosts(ctx)
+
+
+def _aimed_elsewhere(ctx: AppContext) -> bool:
+    """True when a backend with its own API names has a kubeconfig for another server.
+
+    The managed file is shared by every backend, so after switching to a
+    MicroShift host it may still name a CRC VM that is running.
+    """
+    hosts = _backend_api_hosts(ctx)
+    if not hosts:
+        return False
+    try:
+        return _server_host(_context_server(ctx)) not in hosts
+    except AapDemoError:
+        return True
+
+
 def _host_is_local(ctx: AppContext, host: str, finder: Callable[[str], Optional[str]]) -> bool:
     if not host:
         return False
-    if host in LOCAL_API_HOSTS or host == _crc_ip(ctx, finder):
+    if host in LOCAL_API_HOSTS or host in _backend_api_hosts(ctx):
+        return True
+    if host == _crc_ip(ctx, finder):
         return True
     return host in _crc_kubeconfig_hosts(ctx)
 
@@ -411,7 +435,8 @@ def setup_kubeconfig(
     # credentials and contexts for other clusters, even when their current
     # context points at CRC.
     owned = ctx.kubeconfig_files == (ctx.paths.kubeconfig,) and not path.is_symlink()
-    if not reachable and owned and _refresh_from_vm(ctx, path):
+    stale = not reachable or _aimed_elsewhere(ctx)
+    if stale and owned and _refresh_from_vm(ctx, path):
         _export(ctx)
         _apply_context(ctx)
         if guard:
@@ -426,6 +451,11 @@ def warn_cluster_state(ctx: AppContext, runner: Any = None) -> None:
     output, and never fails on them. Suppressed for structured JSON/YAML output.
     """
     if ctx.output in ("json", "yaml"):
+        return
+    from aap_demo.infra import registry
+
+    if not registry.is_crc(ctx):
+        _warn_host_state(ctx)
         return
     data = infra_crc.status_json(runner if runner is not None else ctx.runner)
     state = infra_crc.state_from_status(data)
@@ -446,6 +476,28 @@ def warn_cluster_state(ctx: AppContext, runner: Any = None) -> None:
         ctx.console.out("WARNING: Cluster exists but is stopped")
         ctx.console.out("  Run 'crc start' to start it")
         ctx.console.out("")
+
+
+def _warn_host_state(ctx: AppContext) -> None:
+    """The same warnings for an existing MicroShift host (ADR-058)."""
+    from aap_demo.infra import registry
+
+    backend = registry.backend(ctx)
+    state = backend.state(ctx)
+    if state == infra_crc.STATE_STOPPED:
+        ctx.console.out("WARNING: MicroShift is stopped on the host")
+        ctx.console.out("  Run 'aap-demo start' to start it")
+    elif state == infra_crc.STATE_NOT_CREATED:
+        ctx.console.out("WARNING: MicroShift is not installed on the host")
+        ctx.console.out(
+            "  aap-demo does not install it. Run 'aap-demo create' to see what is missing"
+        )
+    elif state != infra_crc.STATE_RUNNING:
+        ctx.console.out("WARNING: The MicroShift host is not answering over SSH")
+        ctx.console.out("  Run 'aap-demo create' to check the host")
+    else:
+        return
+    ctx.console.out("")
 
 
 __all__ = ["setup_kubeconfig", "warn_cluster_state"]

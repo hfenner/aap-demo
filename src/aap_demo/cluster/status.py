@@ -398,17 +398,31 @@ def gather(ctx: AppContext) -> StatusReport:
         built=info.git_date,
     )
 
-    data = infra_crc.status_json(runner)
-    report.cluster_state = infra_crc.state_from_status(data)
+    from aap_demo.infra import registry
+
+    backend = registry.backend(ctx)
     home = Path(ctx.env.get("HOME") or Path.home())
-    if report.cluster_state == infra_crc.STATE_NOT_CREATED and infra_crc.machine_exists(home):
-        report.cluster_state = infra_crc.STATE_UNKNOWN
+    if backend.owns_cluster:
+        data = infra_crc.status_json(runner)
+        report.cluster_state = infra_crc.state_from_status(data)
+        if report.cluster_state == infra_crc.STATE_NOT_CREATED and infra_crc.machine_exists(home):
+            report.cluster_state = infra_crc.STATE_UNKNOWN
+    else:
+        report.infra = backend.label
+        report.cluster_state = backend.state(ctx)
     if report.cluster_state != infra_crc.STATE_RUNNING:
         return report
 
-    preset = ctx.config.get("crc.preset", "microshift")
-    report.cluster_name = infra_crc.get_name(preset)
-    version = str(infra_crc.status_json(runner).get("openshiftVersion") or "").strip()
+    if backend.owns_cluster:
+        preset = ctx.config.get("crc.preset", "microshift")
+        report.cluster_name = infra_crc.get_name(preset)
+        version = str(infra_crc.status_json(runner).get("openshiftVersion") or "").strip()
+    else:
+        from aap_demo.infra import cluster_version
+
+        node = backend.node(ctx)
+        report.cluster_name = f"MicroShift on {node.destination}" if node else "MicroShift"
+        version = cluster_version.cluster_version(runner)
     report.cluster_version = version or None
     report.aap_csv = _aap_csv(runner, ctx.namespace)
     report.aap_version = _aap_version(runner, ctx.namespace, report.aap_csv)

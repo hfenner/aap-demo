@@ -109,10 +109,11 @@ calling CRC directly.
   `/etc/resolv.conf` rewrite, and the podman remote connection.
 - **`deploy`** on a stopped host starts MicroShift. On a host without MicroShift it stops with
   the `create` checks' message; it never tries to install it.
-- **`destroy`** deletes the AAP namespace, the add-on namespaces, OLM and the NFS storage that
-  aap-demo created, and removes the local kubeconfig. It never runs `microshift-cleanup-data`,
-  removes packages, or deletes LVMS volumes it did not create. Wiping the host is the owner's
-  job.
+- **`destroy`** removes AAP (the instance, its OLM subscription and the AAP namespace, as
+  `aap-demo clean` does), the `nfs-local-rwx` StorageClass and its `nfs-storage` namespace, and
+  the local kubeconfig. Cluster-wide OLM stays, because other operators on the host may use it.
+  `destroy` never runs `microshift-cleanup-data`, removes packages, or deletes LVMS volumes it
+  did not create. Wiping the host is the owner's job.
 - **`ssh`** opens a shell on the host as the configured user.
 
 ### Routes and DNS

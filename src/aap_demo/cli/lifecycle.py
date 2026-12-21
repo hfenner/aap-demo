@@ -24,6 +24,7 @@ from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.core.output import is_structured, render
 from aap_demo.infra import crc as infra_crc
+from aap_demo.infra import registry
 
 #: ``read -t 10`` before the destructive clean.
 CLEAN_CONFIRM_SECONDS = 10
@@ -125,16 +126,16 @@ def trust_ca(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def start(ctx: AppContext, args: argparse.Namespace) -> int:
-    """Ports ``cmd_start``."""
+    """Ports ``cmd_start``. On a MicroShift host, starts the ``microshift`` service."""
     del args
-    runtime_mod.start(ctx)
+    registry.backend(ctx).start(ctx)
     return 0
 
 
 def stop(ctx: AppContext, args: argparse.Namespace) -> int:
-    """Ports ``cmd_stop``."""
+    """Ports ``cmd_stop``. On a MicroShift host, stops the service and its pods."""
     del args
-    runtime_mod.stop(ctx)
+    registry.backend(ctx).stop(ctx)
     return 0
 
 

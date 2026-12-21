@@ -32,7 +32,7 @@ from aap_demo.core import prompts
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.core.output import is_structured
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 
 ROUTER_SECRET = "router-certs-default"
 ROUTER_NAMESPACE = "openshift-ingress"
@@ -94,12 +94,11 @@ def fetch_cluster_ca(ctx: AppContext) -> Optional[str]:
     pems = _certs_from_secret(result.stdout if result.ok else "")
     if pems:
         return pems[-1]
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return None
-    remote = ssh_mod.exec_remote(
+    remote = node.run(
         ctx.runner,
-        key,
         "cat",
         "/var/lib/microshift/certs/ingress-ca/ca.crt",
         sudo=True,

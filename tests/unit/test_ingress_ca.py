@@ -10,6 +10,7 @@ import pytest
 
 from aap_demo.cluster import ingress_ca
 from aap_demo.core.context import AppContext
+from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 PEM_LEAF = ""
@@ -218,7 +219,7 @@ def test_install_result_reports_when_ca_installation_is_disabled(app_ctx: AppCon
 def test_install_result_reports_when_cluster_ca_is_unavailable(
     app_ctx: AppContext, monkeypatch
 ) -> None:
-    monkeypatch.setattr(ingress_ca.ssh_mod, "detect_ssh_key", lambda _path: None)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _path: None)
     app_ctx.runner.fail("kubectl get secret")
 
     result = ingress_ca.install_result(app_ctx)

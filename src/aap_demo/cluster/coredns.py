@@ -26,7 +26,7 @@ from typing import Any, Callable, Optional
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec import kubectl
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 
 DNS_NAMESPACE = "openshift-dns"
 DNS_CONFIGMAP = "dns-default"
@@ -175,10 +175,10 @@ def ensure_search_domain(ctx: AppContext) -> bool:
     Create, start, and deploy all call this, including on a VM that already
     got the zone from an earlier run. A missing SSH key is not a failure.
     """
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return False
-    current = ssh_mod.exec_remote(ctx.runner, key, "cat", "/etc/resolv.conf", sudo=True)
+    current = node.run(ctx.runner, "cat", "/etc/resolv.conf", sudo=True)
     if not current.ok:
         raise AapDemoError("Could not read the CRC VM's /etc/resolv.conf")
     existing = current.stdout
@@ -186,7 +186,7 @@ def ensure_search_domain(ctx: AppContext) -> bool:
     if current.ok and _resolv_matches(existing, rendered):
         return True
     script = "tee /etc/resolv.conf >/dev/null <<'EOF'\n" + rendered + "EOF\n"
-    wrote = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", script, sudo=True)
+    wrote = node.run(ctx.runner, "bash", "-c", script, sudo=True)
     if not wrote.ok:
         ctx.console.warn("Could not remove the nip.io zone from the pod DNS search list")
         return False
@@ -221,12 +221,11 @@ def needs_configuration(corefile: str) -> bool:
 
 def _detect_route_domain(ctx: AppContext) -> str:
     """Ports the ``grep -h baseDomain`` SSH probe (includes/crc-create.sh:74)."""
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return DEFAULT_ROUTE_DOMAIN
-    result = ssh_mod.exec_remote(
+    result = node.run(
         ctx.runner,
-        key,
         "grep",
         "-h",
         "baseDomain",
@@ -284,8 +283,8 @@ def configure(
     route_domain: Optional[str] = None,
 ) -> bool:
     """Ports ``configure_coredns`` (includes/crc-create.sh:58-142)."""
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         ctx.console.failure("No CRC SSH key found. Cannot configure CoreDNS.")
         return False
 

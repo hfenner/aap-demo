@@ -35,7 +35,7 @@ from aap_demo.core.console import format_elapsed
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ClusterUnreachableError, env_number
 from aap_demo.exec import kubectl
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 from aap_demo.infra import cluster_version, ocp_version
 from aap_demo.infra import crc as infra_crc
 
@@ -77,12 +77,11 @@ def check_disk_space(ctx: AppContext) -> bool:
     the SSH probe produces nothing, because a deploy should not be blocked by
     a diagnostic that could not run.
     """
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return True
-    result = ssh_mod.exec_remote(
+    result = node.run(
         ctx.runner,
-        key,
         "bash",
         "-c",
         "df /var --output=pcent 2>/dev/null | tail -1 | tr -d ' %'",
@@ -196,10 +195,10 @@ def _ensure_node_pull_secret(ctx: AppContext) -> None:
     a pull secret to the AAP resource or its service accounts.
     """
     secret = pull_secret_mod.discover(ctx)
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if secret is None or key is None:
+    node = node_mod.for_context(ctx)
+    if secret is None or node is None:
         return
-    bootstrap.ensure_crio_pull_secret(ctx, key, secret)
+    bootstrap.ensure_crio_pull_secret(ctx, node, secret)
 
 
 def run(

@@ -17,6 +17,7 @@ import yaml
 from aap_demo.cli import ops
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, ClusterUnreachableError
+from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import FakeRunner
 
 SAMPLE_KUBECONFIG = """\
@@ -41,7 +42,7 @@ users:
 
 
 def test_ssh_raises_when_no_key_found(app_ctx: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _dir: None)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _dir: None)
     with pytest.raises(ClusterUnreachableError, match="No CRC SSH key found"):
         ops.ssh(app_ctx, argparse_namespace())
 
@@ -51,10 +52,10 @@ def test_ssh_hands_off_to_interactive_shell(
 ) -> None:
     key = tmp_path / "id_ed25519"
     key.write_text("fake")
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _dir: key)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _dir: key)
 
     calls: List[Path] = []
-    monkeypatch.setattr(ops.ssh_mod, "interactive_shell", lambda k, **kw: calls.append(k))
+    monkeypatch.setattr(ssh_mod, "interactive_shell", lambda k, **kw: calls.append(k))
 
     rc = ops.ssh(app_ctx, argparse_namespace())
 
@@ -85,7 +86,7 @@ def test_kubeconfig_raises_when_no_ssh_key(
     app_ctx: AppContext, fake_runner: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _dir: None)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _dir: None)
     with pytest.raises(ClusterUnreachableError, match="No CRC SSH key found"):
         ops.kubeconfig(app_ctx, argparse_namespace())
 
@@ -98,7 +99,7 @@ def test_kubeconfig_happy_path_writes_and_reports_the_destination(
 ) -> None:
     key = tmp_path / "id_ed25519"
     key.write_text("fake")
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _dir: key)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _dir: key)
 
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     fake_runner.ok("ssh -p 2222", stdout=SAMPLE_KUBECONFIG)
@@ -128,7 +129,7 @@ def test_sync_updates_oc_login_and_preserves_other_contexts(
     selected.parent.mkdir(exist_ok=True)
     selected.write_text(SAMPLE_KUBECONFIG)
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(selected)}
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")
@@ -152,7 +153,7 @@ def test_sync_uses_first_file_in_kubeconfig_list(app_ctx, fake_runner, tmp_path,
     original = second.read_bytes()
     chain = os.pathsep.join((str(first), str(second)))
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": chain}
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")
@@ -173,7 +174,7 @@ def test_sync_keeps_user_kubeconfig_symlink(app_ctx, fake_runner, tmp_path, monk
     except OSError as exc:
         pytest.skip(f"cannot create symlink on this host: {exc}")
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(link)}
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")
@@ -196,7 +197,7 @@ def test_sync_preserves_existing_contexts_through_a_managed_symlink(
     except OSError as exc:
         pytest.skip(f"cannot create symlink on this host: {exc}")
     app_ctx.env = {"HOME": str(tmp_path), "KUBECONFIG": str(tmp_path / "selected.yaml")}
-    monkeypatch.setattr(ops.ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: tmp_path / "key")
     fake_runner.ok("crc status -o json", stdout='{"crcStatus": "Running"}')
     fake_runner.ok("ssh", stdout=SAMPLE_KUBECONFIG)
     fake_runner.ok("kubectl config view")

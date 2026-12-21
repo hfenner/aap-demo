@@ -20,7 +20,7 @@ from aap_demo.addons.common import mcp
 from aap_demo.core import version as version_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.paths import display_path
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 from aap_demo.infra import crc as infra_crc
 
 #: Ports ``AVAILABLE_ADDONS``. ``ao-eap`` is folded into
@@ -423,9 +423,9 @@ def gather(ctx: AppContext) -> StatusReport:
 
     report.tls = ingress_ca.describe(ctx)
 
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is not None:
-        vm_result = ssh_mod.exec_remote(runner, key, "bash", "-c", VM_STATS_SCRIPT)
+    node = node_mod.for_context(ctx)
+    if node is not None:
+        vm_result = node.run(runner, "bash", "-c", VM_STATS_SCRIPT)
         if vm_result.ok:
             report.vm_info = vm_result.stdout.rstrip("\n")
 

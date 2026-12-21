@@ -22,7 +22,7 @@ from aap_demo.cluster import scc as scc_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, env_number
 from aap_demo.exec import kubectl
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 from aap_demo.exec.runner import EnvRunner
 from aap_demo.infra import crc as infra_crc
 
@@ -45,14 +45,14 @@ class _BoundedRunner:
 @contextmanager
 def _vm_kubeconfig(ctx: AppContext):
     """Use the kubeconfig obtained from this VM for lifecycle setup and checks."""
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         raise AapDemoError(
             "CRC SSH key not found", hint=infra_crc.health_failure_hint(ctx.env, platform.system())
         )
     try:
-        result = ssh_mod.exec_remote(
-            ctx.runner, key, "cat", kubeconfig.REMOTE_KUBECONFIG_PATH, sudo=True, timeout=15
+        result = node.run(
+            ctx.runner, "cat", kubeconfig.REMOTE_KUBECONFIG_PATH, sudo=True, timeout=15
         )
         if not result.ok or not result.stdout.strip():
             raise AapDemoError("Could not obtain the CRC VM kubeconfig")

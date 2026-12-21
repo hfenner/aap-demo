@@ -18,6 +18,14 @@ from aap_demo.core.errors import AddonError
 from aap_demo.exec.runner import CompletedCommand
 
 
+def _crc_node(key):
+    """A CRC node reached with ``key``, as ``node.crc_node`` builds it."""
+    from aap_demo.exec import ssh as _ssh
+    from aap_demo.exec.node import NodeAccess
+
+    return NodeAccess(destination=_ssh.CRC_SSH_USER, port=_ssh.CRC_SSH_PORT, key=key)
+
+
 def _args(*values: str) -> argparse.Namespace:
     return argparse.Namespace(addon="local-cache", addon_args=list(values))
 
@@ -202,7 +210,7 @@ def test_save_recovers_missing_digest_sidecar_before_pruning(app_ctx) -> None:
         raw_manifest = tar.extractfile(f"blobs/{digest.replace(':', '/', 1)}").read().decode()
     app_ctx.runner.ok("skopeo inspect", stdout=raw_manifest)
 
-    assert get("local-cache")._save(app_ctx, Path("/tmp/key")) == 0
+    assert get("local-cache")._save(app_ctx, _crc_node(Path("/tmp/key"))) == 0
     assert archive.is_file()
     assert archive.with_suffix(".ref").is_file()
     assert archive.with_suffix(".local-ref").is_file()
@@ -230,7 +238,7 @@ def test_partial_save_names_failed_digest_and_preserves_cached_image(app_ctx) ->
 
     app_ctx.runner.register("ssh", ssh_result)
     addon = get("local-cache")
-    assert addon._save(app_ctx, Path("/tmp/key")) == 1
+    assert addon._save(app_ctx, _crc_node(Path("/tmp/key"))) == 1
     assert missing in app_ctx.console.stderr
     assert "1 already cached, 1 failed" in app_ctx.console.stdout
     assert addon.enable(app_ctx, _args("validate")) == 0

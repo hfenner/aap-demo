@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError, PrerequisiteError
+from aap_demo.exec import node as node_mod
 from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import EnvRunner, kubectl_client
 from aap_demo.infra import crc as infra_crc
@@ -178,13 +179,12 @@ def _refresh_from_vm(ctx: AppContext, path: Path) -> bool:
     command to fail against on its own. Unlike bash, this writes the same
     ``aap-demo`` file that ``aap-demo kubeconfig`` does, not the raw VM file.
     """
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return False
     try:
-        result = ssh_mod.exec_remote(
+        result = node.run(
             ctx.runner,
-            key,
             "cat",
             kubeconfig_mod.REMOTE_KUBECONFIG_PATH,
             sudo=True,

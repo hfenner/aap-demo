@@ -219,15 +219,13 @@ def prune_images(ctx: Any) -> int:
     an optimization, and a VM that is unreachable for SSH has already produced
     a louder error somewhere else.
     """
-    from aap_demo.exec import ssh as ssh_mod
+    from aap_demo.exec import node as node_mod
 
     ctx.console.progress("Pruning unused container images")
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         return 0
-    result = ssh_mod.exec_remote(
-        ctx.runner, key, "bash", "-c", "sudo crictl rmi --prune 2>&1", sudo=False
-    )
+    result = node.run(ctx.runner, "bash", "-c", "sudo crictl rmi --prune 2>&1", sudo=False)
     pruned = sum(1 for line in (result.stdout or "").splitlines() if "deleted" in line.lower())
     return pruned
 

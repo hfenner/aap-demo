@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 from aap_demo.core import waiting
 from aap_demo.core.context import AppContext
 from aap_demo.exec import kubectl
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 from aap_demo.infra import cluster_version as cluster_version_mod
 from aap_demo.infra import ocp_version
 
@@ -110,8 +110,8 @@ def needs_relaxation(version: str) -> bool:
     return True
 
 
-def _reload_crio(ctx: AppContext, key: Any) -> None:
-    result = ssh_mod.exec_remote(ctx.runner, key, "systemctl", "reload", "crio")
+def _reload_crio(ctx: AppContext, node: Any) -> None:
+    result = node.run(ctx.runner, "systemctl", "reload", "crio")
     if result.ok:
         ctx.console.progress("Reloaded CRI-O")
     else:
@@ -122,8 +122,8 @@ def relax_signature_policy(ctx: AppContext, *, force_crio_reload: bool = False) 
     """Ports ``maybe_relax_redhat_registry_signature_policy``."""
     if not needs_relaxation(resolve_ocp_version(ctx)):
         return True
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         ctx.console.warn("MicroShift 4.22+ blocks unsigned registry.redhat.io images.")
         ctx.console.err(
             "  Ensure CRC is running (crc start) and SSH key exists under ~/.crc/machines/crc/."
@@ -131,23 +131,22 @@ def relax_signature_policy(ctx: AppContext, *, force_crio_reload: bool = False) 
         ctx.console.err("  Test: aap-demo ssh")
         return False
 
-    result = ssh_mod.exec_remote(ctx.runner, key, "python3", "-c", _RELAX_SCRIPT)
+    result = node.run(ctx.runner, "python3", "-c", _RELAX_SCRIPT)
     if not result.ok:
         ctx.console.warn(
-            "Could not relax signature policy via SSH "
-            f"(is CRC running? port {ssh_mod.CRC_SSH_PORT} open?)"
+            f"Could not relax signature policy via SSH (is CRC running? port {node.port} open?)"
         )
         return False
 
     verdict = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
     if verdict == "CHANGED":
         ctx.console.progress("Relaxed container signature policy")
-        _reload_crio(ctx, key)
+        _reload_crio(ctx, node)
         return True
     if verdict == "UNCHANGED":
         ctx.console.progress("Container signature policy already relaxed")
         if force_crio_reload:
-            _reload_crio(ctx, key)
+            _reload_crio(ctx, node)
         return True
     ctx.console.warn("Unexpected signature policy response from CRC VM")
     return False

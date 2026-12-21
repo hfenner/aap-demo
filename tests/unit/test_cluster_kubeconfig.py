@@ -13,6 +13,15 @@ from aap_demo.cluster import kubeconfig as kubeconfig_mod
 from aap_demo.core.errors import AapDemoError
 from aap_demo.exec.runner import FakeRunner
 
+
+def _crc_node(key):
+    """A CRC node reached with ``key``, as ``node.crc_node`` builds it."""
+    from aap_demo.exec import ssh as _ssh
+    from aap_demo.exec.node import NodeAccess
+
+    return NodeAccess(destination=_ssh.CRC_SSH_USER, port=_ssh.CRC_SSH_PORT, key=key)
+
+
 SAMPLE_KUBECONFIG = """\
 apiVersion: v1
 kind: Config
@@ -45,7 +54,7 @@ def ssh_key(tmp_path: Path) -> Path:
 
 def test_extract_raw_returns_the_remote_cat_output(fake_runner: FakeRunner, ssh_key: Path) -> None:
     fake_runner.ok("ssh -p 2222", stdout=SAMPLE_KUBECONFIG)
-    raw = kubeconfig_mod.extract_raw(fake_runner, ssh_key)
+    raw = kubeconfig_mod.extract_raw(fake_runner, _crc_node(ssh_key))
     assert raw == SAMPLE_KUBECONFIG
     # argv shape (flags, port, ssh options) is covered by test_exec_ssh.py.
     assert fake_runner.called("ssh -p 2222")
@@ -56,13 +65,13 @@ def test_extract_raw_raises_when_ssh_fails(fake_runner: FakeRunner, ssh_key: Pat
         "ssh -p 2222", stderr="ssh: connect to host 127.0.0.1 port 2222: Connection refused"
     )
     with pytest.raises(AapDemoError, match="Failed to extract kubeconfig"):
-        kubeconfig_mod.extract_raw(fake_runner, ssh_key)
+        kubeconfig_mod.extract_raw(fake_runner, _crc_node(ssh_key))
 
 
 def test_extract_raw_raises_when_output_is_empty(fake_runner: FakeRunner, ssh_key: Path) -> None:
     fake_runner.ok("ssh -p 2222", stdout="")
     with pytest.raises(AapDemoError, match="Failed to extract kubeconfig"):
-        kubeconfig_mod.extract_raw(fake_runner, ssh_key)
+        kubeconfig_mod.extract_raw(fake_runner, _crc_node(ssh_key))
 
 
 def test_sync_renames_cluster_context_and_user(
@@ -72,7 +81,7 @@ def test_sync_renames_cluster_context_and_user(
     fake_runner.ok("kubectl config view", stdout=SAMPLE_KUBECONFIG)
     destination = tmp_path / "state" / "kubeconfig.microshift"
 
-    result_path = kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+    result_path = kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
 
     assert result_path == destination
     written = yaml.safe_load(destination.read_text())
@@ -121,7 +130,7 @@ def test_sync_refuses_a_kubeconfig_without_an_inline_ca(
     destination = tmp_path / "kubeconfig.microshift"
 
     with pytest.raises(AapDemoError, match="no cluster CA"):
-        kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+        kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
     assert not destination.exists()
 
 
@@ -137,7 +146,7 @@ def test_sync_keeps_only_the_server_and_the_ca(
     fake_runner.ok("kubectl config view", stdout=raw)
     destination = tmp_path / "kubeconfig.microshift"
 
-    kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+    kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
 
     cluster = yaml.safe_load(destination.read_text())["clusters"][0]["cluster"]
     assert set(cluster) == {"server", "certificate-authority-data"}
@@ -177,7 +186,7 @@ def test_sync_writes_the_file_with_owner_only_permissions(
     fake_runner.ok("kubectl config view", stdout=SAMPLE_KUBECONFIG)
     destination = tmp_path / "kubeconfig.microshift"
 
-    kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+    kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
 
     mode = stat.S_IMODE(destination.stat().st_mode)
     assert mode == 0o600
@@ -191,7 +200,7 @@ def test_sync_raises_when_kubectl_validation_fails(
     destination = tmp_path / "kubeconfig.microshift"
 
     with pytest.raises(AapDemoError, match="Extracted kubeconfig is invalid"):
-        kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+        kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
 
     assert not destination.exists()
 
@@ -204,7 +213,7 @@ def test_sync_raises_on_non_yaml_output(
     destination = tmp_path / "kubeconfig.microshift"
 
     with pytest.raises(AapDemoError, match="Extracted kubeconfig is invalid"):
-        kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination)
+        kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=destination)
 
 
 def test_sync_skips_kubectl_validation_when_disabled(
@@ -213,7 +222,9 @@ def test_sync_skips_kubectl_validation_when_disabled(
     fake_runner.ok("ssh -p 2222", stdout=SAMPLE_KUBECONFIG)
     destination = tmp_path / "kubeconfig.microshift"
 
-    kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=destination, validate=False)
+    kubeconfig_mod.sync(
+        fake_runner, node=_crc_node(ssh_key), destination=destination, validate=False
+    )
 
     assert destination.exists()
     assert not fake_runner.called("kubectl config view")
@@ -224,7 +235,7 @@ def test_activate_context_keeps_other_contexts_and_selects_aap_demo(
 ) -> None:
     fake_runner.ok("ssh -p 2222", stdout=SAMPLE_KUBECONFIG)
     source = tmp_path / "kubeconfig.microshift"
-    kubeconfig_mod.sync(fake_runner, key=ssh_key, destination=source, validate=False)
+    kubeconfig_mod.sync(fake_runner, node=_crc_node(ssh_key), destination=source, validate=False)
     target = tmp_path / ".kube" / "config"
     target.parent.mkdir()
     target.write_text(

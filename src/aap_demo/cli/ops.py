@@ -25,8 +25,8 @@ from aap_demo.core.errors import (
 )
 from aap_demo.core.output import is_structured
 from aap_demo.core.paths import display_path
+from aap_demo.exec import node as node_mod
 from aap_demo.exec import oc as oc_mod
-from aap_demo.exec import ssh as ssh_mod
 from aap_demo.infra import bundle_mirror, ocp_list, toolchain
 from aap_demo.infra import crc as infra_crc
 
@@ -435,10 +435,10 @@ def ssh(ctx: AppContext, args: argparse.Namespace) -> int:
     See ``exec/ssh.py::interactive_shell`` for why this bypasses the
     ``CommandRunner`` capture path entirely.
     """
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         raise ClusterUnreachableError("No CRC SSH key found. Is OpenShift Local running?")
-    ssh_mod.interactive_shell(key)
+    node.interactive_shell()
     return 0  # pragma: no cover - interactive_shell replaces the process or exits first
 
 
@@ -451,13 +451,13 @@ def kubeconfig(ctx: AppContext, args: argparse.Namespace) -> int:
     if infra_crc.get_state(ctx.runner) != infra_crc.STATE_RUNNING:
         raise ClusterUnreachableError("Cluster not running", hint="Run 'aap-demo create' first")
 
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         raise ClusterUnreachableError("No CRC SSH key found. Is OpenShift Local running?")
 
     preset = ctx.config.get("crc.preset", "microshift")
     ctx.console.out(f"  Extracting kubeconfig from {infra_crc.get_name(preset)}...")
-    kubeconfig_mod.sync_local_context(ctx, key)
+    kubeconfig_mod.sync_local_context(ctx, node)
     home = Path(ctx.env.get("HOME") or Path.home())
     activated = ctx.kubeconfig
     shown = display_path(ctx.kubeconfig, home)

@@ -1,4 +1,4 @@
-"""SSH access to the CRC VM.
+"""SSH command lines for the cluster node (the CRC VM unless told otherwise).
 
 Key detection and remote command execution go through the normal
 ``CommandRunner`` seam like any other subprocess call. Only
@@ -88,14 +88,19 @@ def interactive_ssh_options(key: Path) -> List[str]:
 
 
 def remote_argv(
-    key: Path, *remote_cmd: str, sudo: bool = True, connect_timeout: int = 10
+    key: Path,
+    *remote_cmd: str,
+    sudo: bool = True,
+    connect_timeout: int = 10,
+    destination: str = CRC_SSH_USER,
+    port: int = CRC_SSH_PORT,
 ) -> List[str]:
     argv = [
         "ssh",
         "-p",
-        str(CRC_SSH_PORT),
+        str(port),
         *ssh_options(key, connect_timeout=connect_timeout),
-        CRC_SSH_USER,
+        destination,
     ]
     remote: List[str] = ["sudo", *remote_cmd] if sudo else list(remote_cmd)
     # ``ssh`` does not pass argv through: it joins everything after the host
@@ -117,10 +122,19 @@ def exec_remote(
     sudo: bool = True,
     timeout: Optional[float] = None,
     connect_timeout: int = 10,
+    destination: str = CRC_SSH_USER,
+    port: int = CRC_SSH_PORT,
 ) -> Any:
     """Ports ``_infra_crc_exec_cmd``/``_crc_exec`` (includes/infra-crc.sh:49,75)."""
     return runner.run(
-        remote_argv(key, *remote_cmd, sudo=sudo, connect_timeout=connect_timeout),
+        remote_argv(
+            key,
+            *remote_cmd,
+            sudo=sudo,
+            connect_timeout=connect_timeout,
+            destination=destination,
+            port=port,
+        ),
         timeout=timeout,
     )
 
@@ -132,6 +146,8 @@ def interactive_shell(
     run_func: Callable[..., Any] = subprocess.run,
     exit_func: Callable[[int], Any] = sys.exit,
     is_windows: Optional[bool] = None,
+    destination: str = CRC_SSH_USER,
+    port: int = CRC_SSH_PORT,
 ) -> None:
     """Ports ``cmd_ssh``: ``exec ssh -p 2222 ...``.
 
@@ -149,7 +165,7 @@ def interactive_shell(
     ``exec_func``/``run_func``/``exit_func`` are injectable so this is
     unit-testable without actually replacing or exiting the test process.
     """
-    argv = ["ssh", "-p", str(CRC_SSH_PORT), *interactive_ssh_options(key), CRC_SSH_USER]
+    argv = ["ssh", "-p", str(port), *interactive_ssh_options(key), destination]
     windows = os.name == "nt" if is_windows is None else is_windows
     if windows:
         completed = run_func(argv)  # noqa: S603 - argv list, inherited stdio for the interactive session

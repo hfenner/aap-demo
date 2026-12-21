@@ -30,7 +30,7 @@ from aap_demo.core.errors import AapDemoError, PrerequisiteError
 from aap_demo.core.output import is_structured
 from aap_demo.core.paths import display_path
 from aap_demo.exec import kubectl
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 from aap_demo.infra import bundle_fetch, bundle_mirror, ocp_version
 from aap_demo.infra import crc as infra_crc
 
@@ -182,10 +182,12 @@ def _start_crc(ctx: AppContext, secret: Path, *, bundle: Optional[Path] = None) 
     ctx.console.checkpoint("CRC is running")
 
 
-def _wait_ssh(ctx: AppContext, key: Path, *, sleep: Callable[[float], None]) -> None:
+def _wait_ssh(
+    ctx: AppContext, node: "node_mod.NodeAccess", *, sleep: Callable[[float], None]
+) -> None:
     ctx.console.step("Waiting for CRC SSH")
     for _attempt in range(SSH_ATTEMPTS):
-        result = ssh_mod.exec_remote(ctx.runner, key, "true", sudo=False, connect_timeout=2)
+        result = node.run(ctx.runner, "true", sudo=False, connect_timeout=2)
         if result.ok:
             ctx.console.checkpoint("CRC SSH is ready")
             return
@@ -211,7 +213,7 @@ def _has_required_registry(auths: object) -> bool:
     return isinstance(entry, dict) and bool(entry.get("auth") or entry.get("identitytoken"))
 
 
-def _crio_pull_secret_configured(ctx: AppContext, key: Path) -> bool:
+def _crio_pull_secret_configured(ctx: AppContext, node: "node_mod.NodeAccess") -> bool:
     """True when CRI-O's global auth file has a registry.redhat.io credential.
 
     The probe prints ``configured`` or nothing. It does not print the file.
@@ -222,11 +224,11 @@ def _crio_pull_secret_configured(ctx: AppContext, key: Path) -> bool:
         f'python3 -c "{_REGISTRY_PROBE}" "$f" '
         "&& echo configured"
     )
-    result = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", script, sudo=True)
+    result = node.run(ctx.runner, "bash", "-c", script, sudo=True)
     return bool(result.ok and "configured" in result.stdout)
 
 
-def ensure_crio_pull_secret(ctx: AppContext, key: Path, secret: Path) -> None:
+def ensure_crio_pull_secret(ctx: AppContext, node: "node_mod.NodeAccess", secret: Path) -> None:
     """Require CRI-O's global pull secret before create or deploy continues.
 
     CRC post-start is supposed to write ``/etc/crio/openshift-pull-secret``
@@ -237,7 +239,7 @@ def ensure_crio_pull_secret(ctx: AppContext, key: Path, secret: Path) -> None:
     registry.redhat.io credential.
     """
     ctx.console.step("Checking the CRI-O pull secret")
-    if _crio_pull_secret_configured(ctx, key):
+    if _crio_pull_secret_configured(ctx, node):
         ctx.console.checkpoint("CRI-O pull secret is configured")
         return
     try:
@@ -264,19 +266,18 @@ def ensure_crio_pull_secret(ctx: AppContext, key: Path, secret: Path) -> None:
     # decide success. The file is what MicroShift reads when it starts.
     install = f"tee {CRIO_PULL_SECRET} >/dev/null && chmod 600 {CRIO_PULL_SECRET}"
     wrote = ctx.runner.run(
-        ssh_mod.remote_argv(key, "bash", "-c", install, sudo=True),
+        node.ssh_argv("bash", "-c", install, sudo=True),
         input=payload,
     )
     ctx.runner.run(
-        ssh_mod.remote_argv(
-            key,
+        node.ssh_argv(
             "bash",
             "-c",
             "systemctl is-active --quiet crio && systemctl reload crio || true",
             sudo=True,
         )
     )
-    if not wrote.ok or not _crio_pull_secret_configured(ctx, key):
+    if not wrote.ok or not _crio_pull_secret_configured(ctx, node):
         raise AapDemoError(
             "CRI-O global pull secret is not configured",
             hint=f"Expected {CRIO_PULL_SECRET} to contain a {REQUIRED_REGISTRY} credential.",
@@ -284,7 +285,7 @@ def ensure_crio_pull_secret(ctx: AppContext, key: Path, secret: Path) -> None:
     ctx.console.checkpoint("CRI-O pull secret is configured")
 
 
-def _grow_root(ctx: AppContext, key: Path) -> None:
+def _grow_root(ctx: AppContext, node: "node_mod.NodeAccess") -> None:
     """Give the CRC root filesystem room for the AAP images.
 
     The MicroShift disk image leaves the root logical volume near 20G and
@@ -302,7 +303,7 @@ def _grow_root(ctx: AppContext, key: Path) -> None:
         'if [ -z "$free" ] || [ "$free" -lt 20 ]; then echo "small $size"; exit 0; fi; '
         "sudo lvextend -L 40G /dev/rhel/root && sudo xfs_growfs /sysroot && echo grown"
     )
-    result = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", script, sudo=False)
+    result = node.run(ctx.runner, "bash", "-c", script, sudo=False)
     if not result.ok or "unknown" in result.stdout:
         ctx.console.warn(
             "Could not grow the CRC root filesystem to 40G. A full AAP needs about 40G, so image "
@@ -321,7 +322,9 @@ def _grow_root(ctx: AppContext, key: Path) -> None:
         )
 
 
-def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], None]) -> None:
+def _configure_nipio(
+    ctx: AppContext, node: "node_mod.NodeAccess", *, sleep: Callable[[float], None]
+) -> None:
     ctx.console.step("Configuring the nip.io base domain")
     script = (
         "mkdir -p /etc/microshift/config.d && "
@@ -330,7 +333,7 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
         f"  baseDomain: {NIPIO_DOMAIN}\n"
         "EOF"
     )
-    wrote = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", script, sudo=True)
+    wrote = node.run(ctx.runner, "bash", "-c", script, sudo=True)
     if not wrote.ok:
         raise AapDemoError(
             "Failed to write nip.io config via SSH",
@@ -339,9 +342,7 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
     ctx.console.progress("Restarting MicroShift with the nip.io domain")
     # MicroShift reconciles the router certificate for the new domain on restart.
     # Its datastore and API signing CA must survive for CRC and existing clients.
-    restarted = ssh_mod.exec_remote(
-        ctx.runner, key, "systemctl", "restart", "microshift", sudo=True
-    )
+    restarted = node.run(ctx.runner, "systemctl", "restart", "microshift", sudo=True)
     if not restarted.ok:
         detail = restarted.stderr.strip() or restarted.stdout.strip()
         raise AapDemoError(
@@ -351,7 +352,7 @@ def _configure_nipio(ctx: AppContext, key: Path, *, sleep: Callable[[float], Non
     ctx.console.step("Waiting for the MicroShift API")
     remote = "kubectl --kubeconfig /var/lib/microshift/resources/kubeadmin/kubeconfig cluster-info"
     for _attempt in range(API_ATTEMPTS):
-        result = ssh_mod.exec_remote(ctx.runner, key, "bash", "-c", remote, sudo=True)
+        result = node.run(ctx.runner, "bash", "-c", remote, sudo=True)
         if result.ok:
             ctx.console.checkpoint("MicroShift API is ready")
             return
@@ -851,17 +852,17 @@ def _create(
         resolver.unlink()
         ctx.console.note("Removed broken /etc/resolver/testing")
 
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+    node = node_mod.for_context(ctx)
+    if node is None:
         raise AapDemoError("No CRC SSH key found. Cannot configure nip.io baseDomain.")
 
-    _wait_ssh(ctx, key, sleep=sleep)
-    ensure_crio_pull_secret(ctx, key, secret)
-    _grow_root(ctx, key)
-    _configure_nipio(ctx, key, sleep=sleep)
+    _wait_ssh(ctx, node, sleep=sleep)
+    ensure_crio_pull_secret(ctx, node, secret)
+    _grow_root(ctx, node)
+    _configure_nipio(ctx, node, sleep=sleep)
 
     ctx.console.step("Configuring kubeconfig")
-    kubeconfig_mod.sync_local_context(ctx, key)
+    kubeconfig_mod.sync_local_context(ctx, node)
     ctx.console.checkpoint(f"Kubeconfig saved to {display_path(ctx.kubeconfig, home)}")
     _wait_for_node(ctx, sleep=sleep)
 
@@ -876,7 +877,7 @@ def _create(
                 "add",
                 "aap-demo",
                 "--identity",
-                str(key),
+                str(node.key),
                 "ssh://core@127.0.0.1:2222/run/podman/podman.sock",
             ]
         )
@@ -888,9 +889,8 @@ def _create(
     coredns.configure(ctx, sleep=sleep)
 
     ctx.console.step("Setting inotify limits")
-    ssh_mod.exec_remote(
+    node.run(
         ctx.runner,
-        key,
         "sysctl",
         "-w",
         "fs.inotify.max_user_watches=2099999999",

@@ -21,7 +21,7 @@ from aap_demo.addons.common.state import enabled_names, set_enabled_names
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AddonError
 from aap_demo.core.output import is_structured, render
-from aap_demo.exec import ssh as ssh_mod
+from aap_demo.exec import node as node_mod
 
 CACHE_FORMAT_VERSION = "4"
 REMOTE_ARCHIVE = "/tmp/aap-demo-local-cache.oci"
@@ -45,15 +45,15 @@ class LocalCacheAddon:
         if action == "catalog-ref":
             return self._catalog_ref(ctx, (getattr(args, "addon_args", None) or [])[1:])
         ctx.console.addon_step("Check CRC image access")
-        key = _ssh_key(ctx)
+        node = _node(ctx)
         if action == "load":
             ctx.console.addon_step("Load cached images")
-            return self._load(ctx, key)
+            return self._load(ctx, node)
         if action == "rewrite":
             ctx.console.addon_step("Update workload image references")
-            return self._rewrite(ctx, key)
+            return self._rewrite(ctx, node)
         if action in ("save", "deploy"):
-            return self._save(ctx, key)
+            return self._save(ctx, node)
         raise AddonError(f"unknown local-cache action {action!r}")
 
     def disable(self, ctx: AppContext, args: argparse.Namespace) -> int:
@@ -124,8 +124,8 @@ class LocalCacheAddon:
                 and (not wanted or fields[3] in ("", "all", wanted))
             ):
                 reference = fields[2]
-                key = _ssh_key(ctx)
-                result = _remote(ctx, key, f"sudo crictl inspecti {shlex_quote(reference)}")
+                node = _node(ctx)
+                result = _remote(ctx, node, f"sudo crictl inspecti {shlex_quote(reference)}")
                 if result.ok:
                     reference_text = str(reference)
                     render(
@@ -137,10 +137,10 @@ class LocalCacheAddon:
                     return 0
         raise AddonError("no usable cached operator catalog")
 
-    def _save(self, ctx: AppContext, key: Path) -> int:
+    def _save(self, ctx: AppContext, node: Any) -> int:
         cache = _cache_dir(ctx)
         cache.mkdir(parents=True, exist_ok=True)
-        payload = _remote(ctx, key, "sudo crictl images -o json")
+        payload = _remote(ctx, node, "sudo crictl images -o json")
         if not payload.ok:
             raise AddonError("could not inspect CRC images", hint=payload.stderr.strip() or None)
         try:
@@ -189,7 +189,7 @@ class LocalCacheAddon:
                 f"sudo rm -f {REMOTE_ARCHIVE}; exit $status"
             )
             temporary = cache / f".{stem.name}.tar.tmp"
-            result = _remote(ctx, key, command, output_path=temporary, timeout=900)
+            result = _remote(ctx, node, command, output_path=temporary, timeout=900)
             if not result.ok:
                 temporary.unlink(missing_ok=True)
                 ctx.console.warn(f"Export failed for {ref}")
@@ -242,7 +242,7 @@ class LocalCacheAddon:
         _say(ctx, f"Saved {saved} images, {skipped} already cached, {failed} failed")
         return 1 if failed else 0
 
-    def _load(self, ctx: AppContext, key: Path) -> int:
+    def _load(self, ctx: AppContext, node: Any) -> int:
         archives = sorted(_cache_dir(ctx).glob("*.tar"))
         if not archives:
             raise AddonError(f"No cached images found for {_preset(ctx)}")
@@ -266,13 +266,13 @@ class LocalCacheAddon:
                 local_ref_file.write_text(local_ref + "\n", encoding="utf-8")
             else:
                 local_ref = local_ref_file.read_text(encoding="utf-8").strip()
-            present = _remote(ctx, key, f"sudo crictl inspecti {shlex_quote(local_ref)}")
+            present = _remote(ctx, node, f"sudo crictl inspecti {shlex_quote(local_ref)}")
             if present.ok:
                 loaded += 1
                 continue
             result = _remote(
                 ctx,
-                key,
+                node,
                 f"cat > {REMOTE_ARCHIVE} && sudo skopeo copy --all --preserve-digests "
                 f"oci-archive:{REMOTE_ARCHIVE}:aap-demo-cache "
                 f"containers-storage:{shlex_quote(local_ref)}; status=$?; "
@@ -283,14 +283,14 @@ class LocalCacheAddon:
             if not result.ok:
                 failed += 1
                 continue
-            if _remote(ctx, key, f"sudo crictl inspecti {shlex_quote(local_ref)}").ok:
+            if _remote(ctx, node, f"sudo crictl inspecti {shlex_quote(local_ref)}").ok:
                 loaded += 1
             else:
                 failed += 1
         _say(ctx, f"Loaded {loaded} images ({failed} failed)")
         return 0 if not failed else 1
 
-    def _rewrite(self, ctx: AppContext, key: Path) -> int:
+    def _rewrite(self, ctx: AppContext, node: Any) -> int:
         mappings = _mappings(_cache_dir(ctx))
         rewritten = 0
         available: Dict[str, bool] = {}
@@ -316,7 +316,7 @@ class LocalCacheAddon:
                     if patch:
                         if mapping[1] not in available:
                             available[mapping[1]] = _remote(
-                                ctx, key, f"sudo crictl inspecti {shlex_quote(mapping[1])}"
+                                ctx, node, f"sudo crictl inspecti {shlex_quote(mapping[1])}"
                             ).ok
                         if not available[mapping[1]]:
                             continue
@@ -353,16 +353,16 @@ def _cache_dir(ctx: AppContext) -> Path:
     return ctx.paths.legacy_dir / "local-cache" / _preset(ctx)
 
 
-def _ssh_key(ctx: AppContext) -> Path:
-    key = ssh_mod.detect_ssh_key(ssh_mod.crc_machines_dir(ctx.env))
-    if key is None:
+def _node(ctx: AppContext) -> "node_mod.NodeAccess":
+    node = node_mod.for_context(ctx)
+    if node is None:
         raise AddonError("CRC SSH key not found", hint="Is the cluster running?")
-    return key
+    return node
 
 
 def _remote(
     ctx: AppContext,
-    key: Path,
+    node: Any,
     command: str,
     *,
     input: Optional[str] = None,
@@ -371,7 +371,7 @@ def _remote(
     output_path: Optional[Path] = None,
 ):
     return ctx.runner.run(
-        ssh_mod.remote_argv(key, "bash", "-c", command, sudo=False),
+        node.ssh_argv("bash", "-c", command, sudo=False),
         input=input,
         stdin_path=stdin_path,
         timeout=timeout,

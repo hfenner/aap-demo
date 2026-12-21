@@ -28,13 +28,12 @@ import yaml
 from aap_demo.core.context import AppContext
 from aap_demo.core.errors import AapDemoError
 from aap_demo.core.paths import kubeconfig_env_value
-from aap_demo.exec import ssh as ssh_mod
 
 CONTEXT_NAME = "aap-demo"
 REMOTE_KUBECONFIG_PATH = "/var/lib/microshift/resources/kubeadmin/kubeconfig"
 
 
-def extract_raw(runner: Any, key: Path) -> str:
+def extract_raw(runner: Any, node: Any) -> str:
     """Ports ``_infra_crc_get_kubeconfig`` (includes/infra-crc.sh:111).
 
     Bash falls back to copying a previously-saved aap-demo kubeconfig, then
@@ -43,7 +42,7 @@ def extract_raw(runner: Any, key: Path) -> str:
     extraction already succeeded; ``sync()``'s caller already requires the
     cluster to be running, so that fallback chain is not reproduced here.
     """
-    result = ssh_mod.exec_remote(runner, key, "cat", REMOTE_KUBECONFIG_PATH, sudo=True)
+    result = node.run(runner, "cat", REMOTE_KUBECONFIG_PATH, sudo=True)
     if not result.ok or not result.stdout.strip():
         raise AapDemoError(
             "Failed to extract kubeconfig",
@@ -195,16 +194,16 @@ def render(raw_text: str) -> str:
     return yaml.safe_dump(_rename(parsed), sort_keys=False)
 
 
-def _fetch(runner: Any, key: Path, *, validate: bool = True) -> str:
-    raw_text = extract_raw(runner, key)
+def _fetch(runner: Any, node: Any, *, validate: bool = True) -> str:
+    raw_text = extract_raw(runner, node)
     if validate:
         _validate(runner, raw_text)
     return render(raw_text)
 
 
-def sync(runner: Any, *, key: Path, destination: Path, validate: bool = True) -> Path:
+def sync(runner: Any, *, node: Any, destination: Path, validate: bool = True) -> Path:
     """Ports ``cmd_kubeconfig``. Returns ``destination``."""
-    return write_private(destination, _fetch(runner, key, validate=validate))
+    return write_private(destination, _fetch(runner, node, validate=validate))
 
 
 def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
@@ -232,7 +231,7 @@ def default_kubeconfig_file(env: Union[Mapping[str, str], Path]) -> Path:
     return Path(home or Path.home()) / ".kube" / "config"
 
 
-def sync_local_context(ctx: AppContext, key: Path) -> Path:
+def sync_local_context(ctx: AppContext, node: Any) -> Path:
     """Refresh the managed login and merge the context into the selected file."""
     managed = ctx.paths.kubeconfig
     selected = ctx.kubeconfig
@@ -242,7 +241,7 @@ def sync_local_context(ctx: AppContext, key: Path) -> Path:
         shared.append(managed)
     if default not in {path.resolve() for path in ctx.kubeconfig_files[1:]}:
         shared.append(default)
-    text = _fetch(ctx.runner, key)
+    text = _fetch(ctx.runner, node)
     fresh = yaml.safe_load(text)
     updates = {managed.resolve(): text}
     # Parse each shared file before replacing any file.

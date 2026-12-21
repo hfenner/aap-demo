@@ -12,8 +12,18 @@ import pytest
 
 from aap_demo.cluster import bootstrap
 from aap_demo.core.errors import AapDemoError
+from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 from aap_demo.infra.crc import managed_crc_release
+
+
+def _crc_node(key):
+    """A CRC node reached with ``key``, as ``node.crc_node`` builds it."""
+    from aap_demo.exec import ssh as _ssh
+    from aap_demo.exec.node import NodeAccess
+
+    return NodeAccess(destination=_ssh.CRC_SSH_USER, port=_ssh.CRC_SSH_PORT, key=key)
+
 
 KUBECONFIG = """\
 apiVersion: v1
@@ -369,7 +379,7 @@ def test_crio_pull_secret_is_installed_when_the_probe_fails(app_ctx, tmp_path) -
     runner.register("ssh", ssh)
     app_ctx.runner = runner
 
-    bootstrap.ensure_crio_pull_secret(app_ctx, key, secret)
+    bootstrap.ensure_crio_pull_secret(app_ctx, _crc_node(key), secret)
 
     install = next(call for call in runner.calls if call.input)
     assert "registry.redhat.io" in install.input
@@ -385,7 +395,7 @@ def test_crio_pull_secret_assert_fails_when_the_file_stays_missing(app_ctx, tmp_
     runner.fail("ssh")
     app_ctx.runner = runner
     try:
-        bootstrap.ensure_crio_pull_secret(app_ctx, key, secret)
+        bootstrap.ensure_crio_pull_secret(app_ctx, _crc_node(key), secret)
     except AapDemoError as exc:
         assert "not configured" in exc.message
     else:
@@ -400,7 +410,7 @@ def test_crio_pull_secret_rejects_a_file_without_auths(app_ctx, tmp_path) -> Non
     runner.fail("ssh")
     app_ctx.runner = runner
     try:
-        bootstrap.ensure_crio_pull_secret(app_ctx, key, secret)
+        bootstrap.ensure_crio_pull_secret(app_ctx, _crc_node(key), secret)
     except AapDemoError as exc:
         assert "registry auth file" in exc.message
     else:
@@ -608,7 +618,7 @@ def test_nipio_restart_stays_under_the_domain_step(app_ctx, tmp_path) -> None:
     runner.ok("ssh")
     app_ctx.runner = runner
     app_ctx.console.tasks(["Configuring the nip.io base domain", "Waiting for the MicroShift API"])
-    bootstrap._configure_nipio(app_ctx, key, sleep=lambda _s: None)
+    bootstrap._configure_nipio(app_ctx, _crc_node(key), sleep=lambda _s: None)
     titles = [title for title, _state in app_ctx.console.task_states()]
     assert titles == [
         "Configuring the nip.io base domain",
@@ -635,7 +645,7 @@ def test_failed_domain_restart_stops_before_api_checks(app_ctx, tmp_path, stdout
 
     app_ctx.runner = FakeRunner().register("ssh", ssh_result)
     with pytest.raises(AapDemoError, match="Could not restart MicroShift") as exc:
-        bootstrap._configure_nipio(app_ctx, tmp_path / "id_ecdsa", sleep=lambda _: None)
+        bootstrap._configure_nipio(app_ctx, _crc_node(tmp_path / "id_ecdsa"), sleep=lambda _: None)
     assert hint in (exc.value.hint or "")
     assert len(app_ctx.runner.calls) == 2
 
@@ -757,7 +767,7 @@ def test_crio_pull_secret_rejects_a_file_without_registry_redhat_io(app_ctx, tmp
     app_ctx.runner = runner
 
     with pytest.raises(AapDemoError, match="no registry.redhat.io credential"):
-        bootstrap.ensure_crio_pull_secret(app_ctx, key, secret)
+        bootstrap.ensure_crio_pull_secret(app_ctx, _crc_node(key), secret)
     assert all(call.input is None for call in runner.calls)
 
 
@@ -802,9 +812,9 @@ def test_node_probe_runs_through_the_remote_shell(app_ctx, tmp_path) -> None:
     runner.register("ssh", ssh)
     app_ctx.runner = runner
 
-    assert bootstrap._crio_pull_secret_configured(app_ctx, tmp_path / "key") is False
+    assert bootstrap._crio_pull_secret_configured(app_ctx, _crc_node(tmp_path / "key")) is False
     node_file.write_text('{"auths":{"registry.redhat.io":{"auth":"dGVzdA=="}}}', encoding="utf-8")
-    assert bootstrap._crio_pull_secret_configured(app_ctx, tmp_path / "key") is True
+    assert bootstrap._crio_pull_secret_configured(app_ctx, _crc_node(tmp_path / "key")) is True
     assert seen
 
 
@@ -1054,14 +1064,14 @@ def test_grow_root_warns_when_the_volume_group_is_too_small(
     monkeypatch, tmp_path, stdout, expected
 ) -> None:
     monkeypatch.setattr(
-        bootstrap.ssh_mod,
+        ssh_mod,
         "exec_remote",
         lambda *args, **kwargs: CompletedCommand(argv=("ssh",), returncode=0, stdout=stdout),
     )
     console = _GrowConsole()
     ctx = type("Ctx", (), {"console": console, "runner": None})()
 
-    bootstrap._grow_root(ctx, tmp_path / "key")
+    bootstrap._grow_root(ctx, _crc_node(tmp_path / "key"))
 
     if expected == ["warn"]:
         assert len(console.lines) == 1 and console.lines[0][0] == "warn"
@@ -1074,7 +1084,7 @@ def test_grow_root_warns_when_the_volume_group_is_too_small(
 def test_grow_root_warns_when_the_resize_fails(monkeypatch, tmp_path, returncode, stdout) -> None:
     """A failed resize, or a root size the probe couldn't read, both warn."""
     monkeypatch.setattr(
-        bootstrap.ssh_mod,
+        ssh_mod,
         "exec_remote",
         lambda *args, **kwargs: CompletedCommand(
             argv=("ssh",), returncode=returncode, stdout=stdout
@@ -1083,7 +1093,7 @@ def test_grow_root_warns_when_the_resize_fails(monkeypatch, tmp_path, returncode
     console = _GrowConsole()
     ctx = type("Ctx", (), {"console": console, "runner": None})()
 
-    bootstrap._grow_root(ctx, tmp_path / "key")
+    bootstrap._grow_root(ctx, _crc_node(tmp_path / "key"))
 
     assert [kind for kind, _text in console.lines] == ["warn"]
     assert "Could not grow the CRC root filesystem" in console.lines[0][1]

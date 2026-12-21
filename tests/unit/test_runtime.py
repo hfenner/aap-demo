@@ -10,6 +10,7 @@ import pytest
 
 from aap_demo.cluster import runtime
 from aap_demo.core.errors import AapDemoError
+from aap_demo.exec import ssh as ssh_mod
 from aap_demo.exec.runner import CompletedCommand, FakeRunner
 
 
@@ -129,7 +130,7 @@ def _starting(app_ctx, monkeypatch, status: str) -> FakeRunner:
         "AAP_DEMO_CRC_STABILITY_ATTEMPTS": "3",
         "AAP_DEMO_CRC_STABILITY_SLEEP": "0",
     }
-    monkeypatch.setattr(runtime.ssh_mod, "detect_ssh_key", lambda _: Path("/tmp/fake-crc-key"))
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: Path("/tmp/fake-crc-key"))
     runner = FakeRunner().ok("crc start")
     runner.ok(
         "ssh",
@@ -250,7 +251,7 @@ def test_start_uses_vm_kubeconfig_for_dns_and_health(app_ctx, monkeypatch, tmp_p
     runner = _starting(app_ctx, monkeypatch, "Running")
     key = tmp_path / "key"
     key.write_text("fake")
-    monkeypatch.setattr(runtime.ssh_mod, "detect_ssh_key", lambda _: key)
+    monkeypatch.setattr(ssh_mod, "detect_ssh_key", lambda _: key)
     raw = """apiVersion: v1
 kind: Config
 clusters:

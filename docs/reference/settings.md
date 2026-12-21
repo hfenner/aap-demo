@@ -89,6 +89,23 @@ for sudo or another user action instead of claiming trust prematurely.
 It takes a major (`5`), a minor (`4.22`), or an exact version (`4.22.13`). List the choices with
 `aap-demo ocp-version-list`. See [Choose an OpenShift version](../guides/openshift-version.md).
 
+## MicroShift host
+
+With `core.infra: microshift`, aap-demo uses a machine that already runs MicroShift instead of an
+OpenShift Local VM. See [Use an existing MicroShift host](../guides/microshift-host.md).
+
+| | Default | Environment variable | Saved key |
+| --- | --- | --- | --- |
+| Backend | `crc` | `INFRA` | `core.infra` |
+| Host | none; required for `microshift` | `AAP_DEMO_MICROSHIFT_HOST` | `microshift.host` |
+| SSH user | your ssh configuration's | `AAP_DEMO_MICROSHIFT_USER` | `microshift.user` |
+| SSH port | 22 | `AAP_DEMO_MICROSHIFT_PORT` | `microshift.port` |
+| SSH key | your ssh configuration and agent | `AAP_DEMO_MICROSHIFT_SSH_KEY` | `microshift.ssh_key` |
+| API server | `https://<host>:6443` | `AAP_DEMO_MICROSHIFT_API` | `microshift.api` |
+
+The API server's host name must be one of MicroShift's `apiServer.subjectAltNames`. Commands
+accept that API without `AAP_DEMO_ALLOW_REMOTE_KUBECONFIG`, and still refuse any other remote one.
+
 ## Where files go
 
 | What | Where |

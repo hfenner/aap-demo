@@ -77,6 +77,29 @@ class _Recorder:
         self.section.checks.append(CheckResult("info", message))
 
 
+@dataclass
+class HostTarget:
+    """An existing MicroShift host instead of the CRC VM (ADR-058)."""
+
+    label: str
+    state: str
+    node: Any
+
+
+def mdns_search_domains(resolv_conf: str) -> List[str]:
+    """Search domains that resolve over multicast DNS (``local``, RFC 6762).
+
+    Pods inherit the node's search list with ``ndots:5``, so every in-cluster
+    name is first tried in these domains and waits for them to time out.
+    """
+    found: List[str] = []
+    for line in resolv_conf.splitlines():
+        parts = line.split()
+        if parts and parts[0] in ("search", "domain"):
+            found += [d for d in parts[1:] if d.rstrip(".").lower().split(".")[-1] == "local"]
+    return found
+
+
 def _count(lines: List[str], pattern: str) -> int:
     regex = re.compile(pattern)
     return sum(1 for line in lines if regex.search(line))
@@ -96,9 +119,13 @@ def _check_cluster(
     unresponsive: bool = False,
     crc_state: Optional[str] = None,
     crc_status: Optional[str] = None,
+    target: Optional[HostTarget] = None,
 ) -> bool:
     """Returns whether the cluster is reachable."""
     rec.start("Cluster")
+    if target is not None:
+        _check_host_state(target, rec)
+        return _check_kubectl(runner, rec)
     state = infra_crc.get_state(runner) if crc_state is None else crc_state
     if crc_status in {"Starting", "Stopping"}:
         rec.info(f"OpenShift Local is {crc_status.lower()} — wait for the transition to finish")
@@ -110,7 +137,22 @@ def _check_cluster(
         rec.fail("OpenShift Local is not responding — see the host checks above")
     else:
         rec.fail("OpenShift Local cluster not found — run: aap-demo create")
+    return _check_kubectl(runner, rec)
 
+
+def _check_host_state(target: HostTarget, rec: _Recorder) -> None:
+    where = target.node.destination if target.node is not None else target.label
+    if target.state == infra_crc.STATE_RUNNING:
+        rec.ok(f"MicroShift running on {where}")
+    elif target.state == infra_crc.STATE_STOPPED:
+        rec.fail(f"MicroShift is stopped on {where} — run: aap-demo start")
+    elif target.state == infra_crc.STATE_NOT_CREATED:
+        rec.fail(f"MicroShift is not installed on {where} — aap-demo does not install it")
+    else:
+        rec.fail(f"{where} is not answering over SSH — run: aap-demo create to check the host")
+
+
+def _check_kubectl(runner: Any, rec: _Recorder) -> bool:
     reachable = runner.run(["kubectl", "cluster-info"]).ok
     if reachable:
         rec.ok("kubectl connected")
@@ -119,7 +161,7 @@ def _check_cluster(
     return reachable
 
 
-def _check_storage(runner: Any, rec: _Recorder) -> None:
+def _check_storage(runner: Any, rec: _Recorder, target: Optional[HostTarget] = None) -> None:
     """Check the storage classes and NFS server."""
     rec.start("Storage")
 
@@ -161,7 +203,13 @@ def _check_storage(runner: Any, rec: _Recorder) -> None:
             "or create the StorageClass manually"
         )
 
-    disk_pct = infra_crc.disk_usage_percent(infra_crc.status_json(runner))
+    if target is not None:
+        disk_pct = _host_disk_percent(runner, target)
+        if disk_pct is None:
+            rec.info("Disk usage on the host could not be read")
+            return
+    else:
+        disk_pct = infra_crc.disk_usage_percent(infra_crc.status_json(runner))
     if disk_pct > 90:
         rec.fail(f"Disk usage: {disk_pct}% — critically low space")
     elif disk_pct > 80:
@@ -170,6 +218,19 @@ def _check_storage(runner: Any, rec: _Recorder) -> None:
         )
     else:
         rec.ok(f"Disk usage: {disk_pct}%")
+
+
+def _host_disk_percent(runner: Any, target: HostTarget) -> Optional[int]:
+    """``/var`` usage on the host, where CRI-O images and LVMS metadata live."""
+    if target.node is None:
+        return None
+    result = target.node.run(
+        runner, "bash", "-c", "df /var --output=pcent | tail -1 | tr -d ' %'", sudo=False
+    )
+    try:
+        return int(result.stdout.strip()) if result.ok else None
+    except ValueError:
+        return None
 
 
 def _check_security(runner: Any, namespace: str, rec: _Recorder) -> None:
@@ -335,7 +396,7 @@ def _check_aap_deployment(runner: Any, namespace: str, rec: _Recorder) -> None:
             rec.ok(f"All PVCs bound ({bound_count})")
 
 
-def _check_dns(runner: Any, rec: _Recorder) -> None:
+def _check_dns(runner: Any, rec: _Recorder, target: Optional[HostTarget] = None) -> None:
     """Check cluster DNS."""
     rec.start("DNS")
     running = _count(
@@ -345,12 +406,40 @@ def _check_dns(runner: Any, rec: _Recorder) -> None:
         rec.ok(f"CoreDNS running ({running} pods)")
     else:
         rec.warn("CoreDNS pods not found in openshift-dns")
+    if target is not None and target.node is not None:
+        _check_node_search_domains(runner, target, rec)
+
+
+def _check_node_search_domains(runner: Any, target: HostTarget, rec: _Recorder) -> None:
+    resolv = target.node.run(runner, "cat", "/etc/resolv.conf", sudo=False)
+    if not resolv.ok:
+        rec.info("The host's /etc/resolv.conf could not be read")
+        return
+    slow = mdns_search_domains(resolv.stdout)
+    if not slow:
+        rec.ok("Host DNS search list has no multicast (.local) domains")
+        return
+    rec.warn(
+        f"Host DNS searches {', '.join(slow)}: pods try it first for every name and wait "
+        "for it to time out, which slows or breaks in-cluster lookups"
+    )
+    rec.info(
+        "Fix: give the host a hostname outside .local, or remove the domain from its "
+        "resolv.conf search list, then restart MicroShift"
+    )
 
 
 def run(
-    runner: Any, namespace: str, *, host: Optional[crc_host.HostProbe] = None
+    runner: Any,
+    namespace: str,
+    *,
+    host: Optional[crc_host.HostProbe] = None,
+    target: Optional[HostTarget] = None,
 ) -> DiagnoseReport:
-    """Ports ``cmd_diagnose``, plus host-side CRC checks when ``host`` is given."""
+    """Ports ``cmd_diagnose``, plus host-side CRC checks when ``host`` is given.
+
+    ``target`` describes an existing MicroShift host instead of the CRC VM.
+    """
     report = DiagnoseReport()
     rec = _Recorder()
 
@@ -370,6 +459,7 @@ def run(
         unresponsive=unresponsive,
         crc_state=crc_state,
         crc_status=crc_status,
+        target=target,
     )
     report.sections.append(rec.section)
     if not reachable:
@@ -380,13 +470,13 @@ def run(
         report.warnings = rec.warnings
         return report
 
-    _check_storage(runner, rec)
+    _check_storage(runner, rec, target)
     report.sections.append(rec.section)
     _check_security(runner, namespace, rec)
     report.sections.append(rec.section)
     _check_aap_deployment(runner, namespace, rec)
     report.sections.append(rec.section)
-    _check_dns(runner, rec)
+    _check_dns(runner, rec, target)
     report.sections.append(rec.section)
 
     report.issues = rec.issues
@@ -394,4 +484,4 @@ def run(
     return report
 
 
-__all__ = ["CheckResult", "Section", "DiagnoseReport", "run"]
+__all__ = ["CheckResult", "DiagnoseReport", "HostTarget", "Section", "mdns_search_domains", "run"]

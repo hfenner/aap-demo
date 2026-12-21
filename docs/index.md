@@ -21,6 +21,8 @@ The [project home page](../README.md) is the short start. These pages are the re
   specific 4.x version, or 5.
 - [Subscription](guides/subscription.md) - Get a manifest and apply it, or sign in through AAP.
 - [Daily use](guides/daily-use.md) - Start, stop, pause, and check the cluster.
+- [Use an existing MicroShift host](guides/microshift-host.md) - Deploy to a RHEL machine that
+  already runs MicroShift instead of an OpenShift Local VM.
 - [Add-ons](guides/addons.md) - Python CLI add-ons, plus extras that still use the older command.
 - [Monitoring](monitoring.md) - Optional AAP-focused Prometheus and Grafana dashboards.
 - [OPA Policy as Code](../addons/opa/README.md) - Install Open Policy Agent and configure AAP policy job templates.

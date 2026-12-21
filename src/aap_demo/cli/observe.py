@@ -50,10 +50,18 @@ def watch(ctx: AppContext, args: argparse.Namespace) -> int:
 def diagnose(ctx: AppContext, args: argparse.Namespace) -> int:
     """Ports ``cmd_diagnose``, including optional ``--ai`` analysis."""
     from aap_demo.diagnostics import ai as diagnose_ai
+    from aap_demo.infra import registry
 
-    home = Path(ctx.env.get("HOME") or Path.home())
-    host = diagnose_crc_host.HostProbe.live(ctx.runner, home)
-    report = diagnose_checks.run(ctx.runner, ctx.namespace, host=host)
+    backend = registry.backend(ctx)
+    if backend.owns_cluster:
+        home = Path(ctx.env.get("HOME") or Path.home())
+        host = diagnose_crc_host.HostProbe.live(ctx.runner, home)
+        report = diagnose_checks.run(ctx.runner, ctx.namespace, host=host)
+    else:
+        target = diagnose_checks.HostTarget(
+            label=backend.label, state=backend.state(ctx), node=backend.node(ctx)
+        )
+        report = diagnose_checks.run(ctx.runner, ctx.namespace, target=target)
 
     if is_structured(ctx.output):
         output.render(ctx.console, report.as_dict(), output=ctx.output)

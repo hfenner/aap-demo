@@ -16,5 +16,6 @@ resource: https://github.com/RedHatOfficial/aap-demo
 - [Choose an OpenShift version](openshift-version.md) - Build the cluster on OpenShift 4, a specific 4.x version, or 5.
 - [Subscription](subscription.md) - Get a manifest and apply it, or sign in through AAP.
 - [Daily use](daily-use.md) - Start, stop, pause, and check the cluster.
+- [Use an existing MicroShift host](microshift-host.md) - Deploy to a RHEL machine that already runs MicroShift.
 - [Add-ons](addons.md) - Extra demo machines and the pieces the new command does not install yet.
 - [The older command](older-command.md) - Keep using the bash command for work that has not moved over.
